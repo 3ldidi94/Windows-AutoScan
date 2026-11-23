@@ -250,7 +250,11 @@ Invoke-Scenario 'infected' 2 @(
     'Start type of the WinDefend service changed',
     # Certificates and shortcuts
     'TLS interception certificate trusted', 'Root certificate authority added recently',
-    'Browser shortcut carrying injected options'
+    'Browser shortcut carrying injected options',
+    # Renamed system utility, and a few less common persistence registry locations
+    'System utility renamed: svc_update\.exe', "LSA: extra module in 'Extensions'",
+    'Print processor outside the spooler folder: EvilPP', 'Non-standard time provider: EvilTime',
+    'Run key \(alice\): Updater2'
 )
 # Same data, report opening in French
 Invoke-Scenario 'clean' 0 @() -NothingAboveInfo -Language fr

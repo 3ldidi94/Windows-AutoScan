@@ -494,19 +494,20 @@ function Get-FileMagic([string]$Path, [int]$n = 4) {
 }
 $script:SigCache = @{}
 function Get-Sig([string]$Path) {
-    if (-not $Path) { return [pscustomobject]@{ Exists = $false; Signed = $false; Microsoft = $false; MsClaim = $false; Signer = ''; Status = (L 'Unknown' 'Inconnu') } }
+    if (-not $Path) { return [pscustomobject]@{ Exists = $false; Signed = $false; Microsoft = $false; MsClaim = $false; Signer = ''; Status = (L 'Unknown' 'Inconnu'); OriginalName = '' } }
     $key = $Path.ToLower()
     if ($script:SigCache.ContainsKey($key)) { return $script:SigCache[$key] }
     # MsClaim: the file states Microsoft as its publisher. Metadata is trivial to forge, so it is only
     # used to soften findings on system files whose catalogue entry is missing, never to clear a file.
-    $r = [pscustomobject]@{ Exists = $false; Signed = $false; Microsoft = $false; MsClaim = $false; Signer = ''; Status = (L 'File not found' 'Fichier introuvable') }
+    # OriginalName: the file name baked into the PE's own version resource at build time (Test-RenamedUtility).
+    $r = [pscustomobject]@{ Exists = $false; Signed = $false; Microsoft = $false; MsClaim = $false; Signer = ''; Status = (L 'File not found' 'Fichier introuvable'); OriginalName = '' }
     if ($Path -match '(?i)\\AppData\\Local\\Microsoft\\WindowsApps\\.+\.exe$') {
         # Store app execution alias: a reparse point with no content, not verifiable
         $r.Exists = $true; $r.Signed = $true; $r.Status = (L 'Microsoft Store app alias' "Alias d'application du Microsoft Store")
     }
     elseif (Test-Path -LiteralPath $Path -PathType Leaf) {
         $r.Exists = $true; $r.Status = (L 'Unsigned' 'Non signé')
-        try { $r.MsClaim = ((Get-Item -LiteralPath $Path -Force).VersionInfo.CompanyName -match 'Microsoft Corporation') } catch { }
+        try { $vi = (Get-Item -LiteralPath $Path -Force).VersionInfo; $r.MsClaim = ($vi.CompanyName -match 'Microsoft Corporation'); $r.OriginalName = "$($vi.OriginalFilename)".Trim() } catch { }
         $s = $null
         try { $s = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop } catch { }
         # A script with no signature block reports UnknownError: treat it as plainly unsigned
@@ -529,6 +530,20 @@ function Format-Signer($Sig) {
     $st = Loc $Sig.Status
     if ($Sig.Signer) { return (L "$($st.en) $([char]0x2014) $($Sig.Signer)" "$($st.fr) $([char]0x2014) $($Sig.Signer)") }
     return $st
+}
+# MITRE T1036.003 - Rename System Utilities: a genuine, signed Windows utility copied under a
+# different file name to dodge filename-based detection and application control. OriginalFilename
+# is the name the publisher baked into the PE's version resource at build time, so it survives a rename.
+function Test-RenamedUtility([string]$Path) {
+    if (-not $Path) { return $null }
+    $diskName = [IO.Path]::GetFileNameWithoutExtension($Path)
+    if (-not $diskName) { return $null }
+    $sig = Get-Sig $Path
+    if (-not $sig.Exists -or -not $sig.OriginalName) { return $null }
+    $orig = [IO.Path]::GetFileNameWithoutExtension($sig.OriginalName)
+    if (-not $orig -or $orig.ToLower() -eq $diskName.ToLower()) { return $null }
+    if ($IOC.RenamableUtilities -notcontains $orig.ToLower()) { return $null }
+    [pscustomobject]@{ DiskName = [IO.Path]::GetFileName($Path); OriginalName = $sig.OriginalName; Sig = $sig }
 }
 $script:LoadedHives = @()
 function Get-UserContexts {
@@ -876,6 +891,7 @@ function Check-RunKeys {
     $cat = 'Autostart'
     $sub = @('Software\Microsoft\Windows\CurrentVersion\Run', 'Software\Microsoft\Windows\CurrentVersion\RunOnce',
              'Software\Microsoft\Windows\CurrentVersion\RunOnceEx', 'Software\Microsoft\Windows\CurrentVersion\RunServices',
+             'Software\Microsoft\Windows\CurrentVersion\RunServicesOnce',
              'Software\Microsoft\Windows\CurrentVersion\Policies\Explorer\Run',
              'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'Software\WOW6432Node\Microsoft\Windows\CurrentVersion\RunOnce')
     $roots = @([pscustomobject]@{ Root = 'HKLM:'; Who = (L 'all users' 'tous les utilisateurs') })
@@ -1215,7 +1231,9 @@ function Check-RegistryPersistence {
     # LSA
     $lsa = Get-RegValues 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
     if ($lsa) {
-        $std = @{ 'Authentication Packages' = '^(msv1_0)$'; 'Notification Packages' = '^(scecli|rassfm)$'; 'Security Packages' = '^("")?$|^(kerberos|msv1_0|schannel|wdigest|tspkg|pku2u|cloudap|livessp)$' }
+        # Extensions (T1547.008, LSASS driver) is normally absent: any value at all is unusual, hence a
+        # pattern that can never match so every non-empty entry is reported.
+        $std = @{ 'Authentication Packages' = '^(msv1_0)$'; 'Notification Packages' = '^(scecli|rassfm)$'; 'Security Packages' = '^("")?$|^(kerberos|msv1_0|schannel|wdigest|tspkg|pku2u|cloudap|livessp)$'; 'Extensions' = '(?!)' }
         foreach ($n in $std.Keys) {
             $extra = @(@($lsa[$n]) | Where-Object { $_ -and "$_".Trim() -notmatch "(?i)$($std[$n])" })
             Add-Examined
@@ -1240,6 +1258,35 @@ function Check-RegistryPersistence {
                 (L 'DLL loaded by the print spooler with SYSTEM rights.' 'DLL chargée par le spouleur avec les droits SYSTEM.') `
                 (Ev @('driver', $dll) @('sig', (Format-Signer $s)))
         }
+    }
+    # Print processors (T1547.012): loaded by the spooler as SYSTEM; genuine ones live under
+    # system32\spool\prtprocs\<arch>, never anywhere else.
+    foreach ($arch in @(Get-RegSubKeys 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments')) {
+        foreach ($pp in @(Get-RegSubKeys "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\$arch\Print Processors")) {
+            $v = Get-RegValues "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\$arch\Print Processors\$pp"
+            if (-not $v -or -not $v['Driver']) { continue }
+            Add-Examined
+            $dll = [Environment]::ExpandEnvironmentVariables("$($v['Driver'])")
+            if ($dll -notmatch '[\\/]') { $dll = Join-Path $SysRoot "System32\spool\prtprocs\$arch\$dll" }
+            if ($dll -notmatch '(?i)\\System32\\spool\\prtprocs\\') {
+                Add-Finding High $cat (L "Print processor outside the spooler folder: $pp" "Processeur d'impression hors du dossier du spouleur : $pp") `
+                    (L 'DLL loaded by the print spooler with SYSTEM rights. Genuine processors live under system32\spool\prtprocs.' "DLL chargée par le spouleur avec les droits SYSTEM. Les processeurs légitimes résident sous system32\spool\prtprocs.") `
+                    (Ev @('driver', $dll))
+            }
+        }
+    }
+    # Time providers (T1547.003): DLL loaded by the Windows Time service. Anything beyond the
+    # built-in providers (plus the Hyper-V guest one) is unusual.
+    foreach ($tp in @(Get-RegSubKeys 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders')) {
+        if ($tp -match '(?i)^(NtpClient|NtpServer|VMICTimeProvider)$') { continue }
+        $v = Get-RegValues "HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\$tp"
+        if (-not $v -or -not $v['DllName']) { continue }
+        Add-Examined
+        $dll = [Environment]::ExpandEnvironmentVariables("$($v['DllName'])")
+        $s = Get-Sig $dll
+        Add-Finding Medium $cat (L "Non-standard time provider: $tp" "Fournisseur d'heure non standard : $tp") `
+            (L 'DLL loaded by the Windows Time service. The built-in providers are NtpClient, NtpServer and, in a VM, VMICTimeProvider.' "DLL chargée par le service Temps Windows. Les fournisseurs intégrés sont NtpClient, NtpServer et, en machine virtuelle, VMICTimeProvider.") `
+            (Ev @('dll', $dll) @('sig', (Format-Signer $s)))
     }
     $ns = Get-RegValues 'HKLM:\SOFTWARE\Microsoft\NetSh'
     if ($ns) {
@@ -1967,6 +2014,16 @@ function Check-Processes {
                 (L 'A process named after a Windows component runs from an abnormal location.' "Un processus portant le nom d'un composant Windows s'exécute depuis un emplacement anormal.") `
                 (Ev @('pid', $p.ProcessId) @('binary', $path) @('command', (Limit-Text $cmd 400))) `
                 (L 'Isolate the host and analyse the binary.' 'Isoler le poste et analyser le binaire.')
+            continue
+        }
+        $ren = Test-RenamedUtility $path
+        if ($ren) {
+            $sev = if ($ren.Sig.Microsoft -or $ren.Sig.MsClaim) { 'High' } else { 'Medium' }
+            Add-Finding $sev $cat `
+                (L "System utility renamed: $($ren.DiskName) is actually $($ren.OriginalName)" "Utilitaire système renommé : $($ren.DiskName) est en réalité $($ren.OriginalName)") `
+                (L 'A genuine Windows utility running under a different file name, a common way to dodge filename-based detection and application control (MITRE T1036.003).' "Un utilitaire Windows authentique exécuté sous un autre nom de fichier, une façon courante de contourner la détection par nom de fichier et le contrôle applicatif (MITRE T1036.003).") `
+                (Ev @('pid', $p.ProcessId) @('binary', $path) @('command', (Limit-Text $cmd 400)) @('sig', (Format-Signer $ren.Sig))) `
+                (L 'Confirm this is a legitimate renamed copy (rare) or treat it as a compromise.' "Confirmer qu'il s'agit d'une copie renommée légitime (rare), ou traiter comme une compromission.")
             continue
         }
         $reasons = @()

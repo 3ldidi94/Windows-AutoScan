@@ -120,4 +120,12 @@
     SystemProcessNames = @('svchost.exe', 'lsass.exe', 'csrss.exe', 'services.exe', 'winlogon.exe', 'smss.exe', 'wininit.exe',
                            'spoolsv.exe', 'taskhostw.exe', 'dllhost.exe', 'conhost.exe', 'runtimebroker.exe', 'sihost.exe',
                            'explorer.exe', 'dwm.exe', 'ctfmon.exe', 'fontdrvhost.exe', 'lsm.exe', 'userinit.exe')
+
+    # T1036.003 - genuine Windows utilities worth flagging when run under a different file name
+    # (their PE version resource still names the original). Lower case, no extension.
+    RenamableUtilities = @('cmd', 'powershell', 'powershell_ise', 'pwsh', 'cscript', 'wscript', 'rundll32', 'regsvr32',
+                           'mshta', 'certutil', 'certreq', 'bitsadmin', 'wmic', 'msiexec', 'installutil', 'csc', 'msbuild',
+                           'regsvcs', 'regasm', 'odbcconf', 'control', 'verclsid', 'ieexec', 'at', 'net', 'net1', 'reg',
+                           'schtasks', 'taskkill', 'whoami', 'vssadmin', 'wbadmin', 'wevtutil', 'esentutl', 'forfiles',
+                           'dnscmd', 'mmc', 'diskshadow')
 }

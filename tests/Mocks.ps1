@@ -68,6 +68,14 @@ if ($Bad) {
     $script:MockReg['HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient\DnsPolicyConfig\Rule-1'] = @{ Name = '.corp.example'; GenericDNSServers = '203.0.113.9' }
     # Service whose code lives outside the system folders
     $script:MockReg['HKLM:\SYSTEM\CurrentControlSet\Services\EvilSvc\Parameters'] = @{ ServiceDll = 'C:\Users\Public\evilsvc.dll' }
+    # LSASS driver extension (T1547.008): normally absent
+    $script:MockReg['HKLM:\SYSTEM\CurrentControlSet\Control\Lsa']['Extensions'] = @('C:\Users\Public\lsaext.dll')
+    # Print processor outside the spooler folder (T1547.012)
+    $script:MockReg['HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\EvilPP'] = @{ Driver = 'C:\Users\Public\evilpp.dll' }
+    # Non-standard time provider (T1547.003)
+    $script:MockReg['HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\TimeProviders\EvilTime'] = @{ DllName = 'C:\Users\Public\eviltime.dll' }
+    # RunServicesOnce (legacy autorun key, still read by Windows)
+    $script:MockReg["$U\Software\Microsoft\Windows\CurrentVersion\RunServicesOnce"] = @{ Updater2 = 'C:\Users\Public\unsigned_runsvc.exe' }
 }
 function Get-RegValues([string]$Path) { foreach ($k in $script:MockReg.Keys) { if ($k -eq $Path) { return $script:MockReg[$k] } }; return $null }
 function Get-RegSubKeys([string]$Path) {
@@ -79,7 +87,9 @@ function Get-HostInfo { [pscustomobject]@{ Computer = 'PC-TEST'; User = 'TEST\al
 function Get-UserContexts { @([pscustomobject]@{ Name = 'alice'; Sid = 'S-1-5-21-1'; Profile = $env:USERPROFILE; RegRoot = $U }) }
 function Get-Sig([string]$Path) {
     $signed = ($Path -notmatch '(?i)unsigned|evil|ohook|sppc\.dll')
-    [pscustomobject]@{ Exists = ($Path -notmatch 'missing'); Signed = $signed; Microsoft = ($signed -and $Path -match '(?i)[\\/]Windows[\\/]|Microsoft|^(powershell|cmd)'); Signer = $(if ($signed) { 'Contoso Ltd' } else { '' }); Status = $(if ($signed) { L 'Signed' 'Signé' } else { L 'Unsigned' 'Non signé' }) }
+    # T1036.003 fixture: a file named svc_update.exe whose version resource still says PowerShell.exe
+    $orig = $(if ($Path -match '(?i)svc_update\.exe$') { 'PowerShell.exe' } else { '' })
+    [pscustomobject]@{ Exists = ($Path -notmatch 'missing'); Signed = $signed; Microsoft = ($signed -and $Path -match '(?i)[\\/]Windows[\\/]|Microsoft|^(powershell|cmd)'); MsClaim = $false; Signer = $(if ($signed) { 'Contoso Ltd' } else { '' }); Status = $(if ($signed) { L 'Signed' 'Signé' } else { L 'Unsigned' 'Non signé' }); OriginalName = $orig }
 }
 function Get-TasksData {
     $t = @([pscustomobject]@{ Path = '\'; Name = 'Contoso Update'; Actions = @('"C:\Program Files\Contoso\update.exe" /silent'); Author = 'Contoso'; Date = '2026-01-10'; User = 'SYSTEM'; State = 'Ready' },
@@ -103,6 +113,7 @@ function Get-ProcessesData {
     $p = @([pscustomobject]@{ ProcessId = 4321; ParentProcessId = 700; Name = 'agent.exe'; ExecutablePath = 'C:\Program Files\Contoso\agent.exe'; CommandLine = '"C:\Program Files\Contoso\agent.exe"' },
            [pscustomobject]@{ ProcessId = 900; ParentProcessId = 700; Name = 'svchost.exe'; ExecutablePath = 'C:\Windows\System32\svchost.exe'; CommandLine = 'C:\Windows\System32\svchost.exe -k netsvcs' })
     if ($Bad) { $p += [pscustomobject]@{ ProcessId = 6666; ParentProcessId = 4; Name = 'svchost.exe'; ExecutablePath = 'C:\Users\Public\svchost.exe'; CommandLine = 'C:\Users\Public\svchost.exe' } }
+    if ($Bad) { $p += [pscustomobject]@{ ProcessId = 7777; ParentProcessId = 4321; Name = 'svc_update.exe'; ExecutablePath = 'C:\Users\Public\svc_update.exe'; CommandLine = 'C:\Users\Public\svc_update.exe -enc ...' } }
     $p
 }
 function Get-ListeningPorts { @([pscustomobject]@{ LocalAddress = '0.0.0.0'; LocalPort = 8443; OwningProcess = 4321 }) }

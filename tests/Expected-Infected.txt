@@ -31,17 +31,20 @@ Inbound firewall rule for a program in a temporary folder: Windows Update Helper
 KMS activation with an abnormal duration (<n> days): Windows(R), Professional edition
 KnownDLLs entry with a path: shcore
 Local account hidden with a trailing '$': support$
+LSA: extra module in 'Extensions'
 Microsoft Activation Scripts (MAS) launched — history of alice
 Microsoft licensing domains redirected in the hosts file (1)
 Microsoft vulnerable driver blocklist disabled
 Name resolution redirected by policy (NRPT): Rule-1
 Non-standard crash debugger (AeDebug)
+Non-standard time provider: EvilTime
 Ohook: Office subscription check neutralised for alice
 Ohook: sppc.dll replaced in the Office folder (licensing library not signed by Microsoft)
 Ohook: sppcs.dll link inside the Office folder
 Other activator or KMS tampering — PowerShell log
 Outlook: home page set on the Inbox folder (alice)
 Outlook: unsafe client rules allowed (alice)
+Print processor outside the spooler folder: EvilPP
 Process impersonating a system name: svchost.exe
 Process memory dump on disk: lsass.dmp
 Real-time protection disabled
@@ -51,6 +54,7 @@ Remote administration with local accounts allowed (LocalAccountTokenFilterPolicy
 Root certificate authority added recently: Update Services CA
 Run key (alice): Helper
 Run key (alice): Updater
+Run key (alice): Updater2
 Script in the Startup folder (alice): update.vbs
 Script scanning disabled
 Security or update domains redirected in the hosts file (1)
@@ -60,6 +64,7 @@ Service recovery command: ContosoAgent
 Service: EvilSvc (Helper Service)
 SMB1 file sharing enabled
 Start type of the WinDefend service changed on <date>
+System utility renamed: svc_update.exe is actually PowerShell.exe
 Task present in the registry but invisible to the API: \Activation-Renewal
 Task: \OneDrive Sync Helper
 Test signing enabled at boot (testsigning)
