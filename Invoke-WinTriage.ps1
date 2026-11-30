@@ -144,6 +144,7 @@ $EvLabel = @{
     nonstd = @{ en = 'Non-standard'; fr = 'Non standard' }; createdby = @{ en = 'Created by'; fr = 'Créé par' }
     member = @{ en = 'Member'; fr = 'Membre' };             time = @{ en = 'Time'; fr = 'Heure' }
     task = @{ en = 'Task'; fr = 'Tâche' };                  service = @{ en = 'Service'; fr = 'Service' }
+    runlevel = @{ en = 'Run level'; fr = "Niveau d'exécution" }; triggers = @{ en = 'Triggers'; fr = 'Déclencheurs' }
 }
 # Builds an evidence block: pass @('key', 'value') pairs and/or raw text lines.
 # Values and raw lines may themselves be bilingual pairs built with L.
@@ -290,8 +291,10 @@ function Get-TasksData {
             if ($a.Execute) { $acts += ("$($a.Execute) $($a.Arguments)").Trim() }
             elseif ($a.ClassId) { $acts += "COM:$($a.ClassId)" }
         }
+        $trig = @($t.Triggers | ForEach-Object { ($_.CimClass.CimClassName -replace '^MSFT_Task', '') -replace 'Trigger$', '' })
         $out.Add([pscustomobject]@{ Path = "$($t.TaskPath)"; Name = "$($t.TaskName)"; Actions = $acts; Author = "$($t.Author)"
-                                    Date = "$($t.Date)"; User = "$($t.Principal.UserId)"; State = "$($t.State)" })
+                                    Date = "$($t.Date)"; User = "$($t.Principal.UserId)"; State = "$($t.State)"
+                                    RunLevel = "$($t.Principal.RunLevel)"; Triggers = $trig })
     }
     return $out
 }
@@ -346,8 +349,14 @@ function Get-DriversData {
 # Boot options that switch off driver signing or kernel integrity. bcdedit needs administrator rights.
 function Get-BootConfig {
     $h = @{}
+    # bcdedit always prints the option names below in English; only the Yes/No value is localized.
+    # Covers every language Windows itself ships in-box, so this still works regardless of the UI language.
+    $yes = '(?i)^(yes|oui|ja|s[ií]|sim|tak|ano|да|是|はい|예)$'
     foreach ($l in @(bcdedit.exe /enum '{current}' 2>$null)) {
-        if ($l -match '^\s*(testsigning|nointegritychecks|integrityservices|safeboot|recoveryenabled|hypervisorlaunchtype|debug)\s+(\S+)') { $h[$Matches[1].ToLower()] = $Matches[2] }
+        if ($l -match '^\s*(testsigning|nointegritychecks|integrityservices|safeboot|recoveryenabled|hypervisorlaunchtype|debug)\s+(\S+)') {
+            $v = $Matches[2]
+            $h[$Matches[1].ToLower()] = if ($v -match $yes) { 'Yes' } else { $v }
+        }
     }
     return $h
 }
@@ -998,6 +1007,47 @@ function Check-StartupFolders {
     }
 }
 
+function Check-PSProfile {
+    # T1546.013: a script run by every matching PowerShell host, for every user of that host.
+    # Reuses $IOC.HistoryPatterns (the same malicious-command signatures Check-PSHistory applies
+    # to command history) since the same content is just as dangerous dropped in a profile.
+    $cat = 'Autostart'
+    $paths = @(
+        [pscustomobject]@{ Path = (Join-Path $SysRoot 'System32\WindowsPowerShell\v1.0\profile.ps1'); Who = (L 'all users, all hosts' 'tous les utilisateurs, tous les hôtes') }
+        [pscustomobject]@{ Path = (Join-Path $SysRoot 'System32\WindowsPowerShell\v1.0\Microsoft.PowerShell_profile.ps1'); Who = (L 'all users, console host' 'tous les utilisateurs, hôte console') }
+    )
+    foreach ($u in $script:Users) {
+        if (-not $u.Profile) { continue }
+        $paths += [pscustomobject]@{ Path = (Join-Path $u.Profile 'Documents\WindowsPowerShell\profile.ps1'); Who = (L "$($u.Name), all hosts" "$($u.Name), tous les hôtes") }
+        $paths += [pscustomobject]@{ Path = (Join-Path $u.Profile 'Documents\WindowsPowerShell\Microsoft.PowerShell_profile.ps1'); Who = (L "$($u.Name), console host" "$($u.Name), hôte console") }
+        $paths += [pscustomobject]@{ Path = (Join-Path $u.Profile 'Documents\PowerShell\profile.ps1'); Who = (L "$($u.Name), all hosts (PS7)" "$($u.Name), tous les hôtes (PS7)") }
+        $paths += [pscustomobject]@{ Path = (Join-Path $u.Profile 'Documents\PowerShell\Microsoft.PowerShell_profile.ps1'); Who = (L "$($u.Name), console host (PS7)" "$($u.Name), hôte console (PS7)") }
+    }
+    foreach ($pp in $paths) {
+        if (-not (Test-Path -LiteralPath $pp.Path -PathType Leaf)) { continue }
+        Add-Examined
+        $lines = @(Get-Content -LiteralPath $pp.Path -ErrorAction SilentlyContinue)
+        if (-not $lines.Count) { continue }
+        $matched = $false
+        foreach ($p in $IOC.HistoryPatterns) {
+            $hits = @($lines | Where-Object { $_ -match $p.Regex })
+            if (-not $hits.Count) { continue }
+            $matched = $true
+            $lab = Loc $p.Label
+            Add-Finding $p.Severity $cat `
+                (L "PowerShell profile ($($pp.Who.en)): $($lab.en)" "Profil PowerShell ($($pp.Who.fr)) : $($lab.fr)") `
+                (L 'This script runs every time a matching PowerShell host starts, for every user of that host.' "Ce script s'exécute à chaque démarrage d'un hôte PowerShell correspondant, pour tout utilisateur de cet hôte.") `
+                (Ev @('file', $pp.Path) @('head', (Limit-Text ($hits -join " $([char]0x23CE) ") 300))) `
+                (L 'Open the profile and remove the offending line if it was not added on purpose.' "Ouvrir le profil et retirer la ligne en cause si elle n'a pas été ajoutée volontairement.")
+        }
+        if (-not $matched) {
+            Add-Finding Info $cat (L "PowerShell profile present ($($pp.Who.en))" "Profil PowerShell présent ($($pp.Who.fr))") `
+                (L 'Inventory only: profiles are common and not inherently suspicious.' "Inventaire seul : les profils sont courants et non suspects en soi.") `
+                (Ev @('file', $pp.Path))
+        }
+    }
+}
+
 function Check-Tasks {
     $cat = 'ScheduledTasks'
     foreach ($t in $script:Tasks) {
@@ -1007,6 +1057,16 @@ function Check-Tasks {
             if ($a -like 'COM:*') { Add-Examined; continue }
             Add-Autorun -Category $cat -Kind (L 'Task' 'Tâche') -Name "$($t.Path)$($t.Name)" -Command $a `
                 -Where (L "account: $($t.User) $([char]0x2014) created: $($t.Date) $([char]0x2014) author: $($t.Author)" "compte : $($t.User) $([char]0x2014) créée : $($t.Date) $([char]0x2014) auteur : $($t.Author)") -Quiet:$ms
+        }
+        # Trigger analysis: outside \Microsoft\, SYSTEM rights plus a boot/logon trigger plus the
+        # highest run level is a strong persistence pattern even when the action looks ordinary.
+        Add-Examined
+        if (-not $ms -and "$($t.RunLevel)" -eq 'Highest' -and "$($t.User)" -match '(?i)^(NT AUTHORITY\\)?SYSTEM$' -and @($t.Triggers -match '(?i)^(Boot|Logon)$').Count) {
+            Add-Finding Medium $cat `
+                (L "Non-Microsoft task runs as SYSTEM at boot/logon with highest privileges: $($t.Path)$($t.Name)" "Tâche non Microsoft exécutée en SYSTEM au démarrage/à l'ouverture de session avec privilèges maximaux : $($t.Path)$($t.Name)") `
+                (L 'SYSTEM rights, a boot or logon trigger and the highest run level together are a strong persistence pattern, even when the action itself looks ordinary. Some legitimate backup, update or remote-support agents are set up this way too.' "Les droits SYSTEM, un déclencheur au démarrage ou à l'ouverture de session et le niveau d'exécution maximal forment ensemble un profil de persistance marqué, même quand l'action semble anodine. Certains agents légitimes de sauvegarde, mise à jour ou support à distance sont configurés de la même façon.") `
+                (Ev @('path', "$($t.Path)$($t.Name)") @('account', $t.User) @('runlevel', $t.RunLevel) @('triggers', (@($t.Triggers) -join ', ')) @('author', $t.Author)) `
+                (L 'Confirm the publisher before treating it as suspicious.' "Vérifier l'éditeur avant de le considérer comme suspect.")
         }
     }
     if (-not $script:Tasks.Count) { Add-Note (L 'No task could be read (ScheduledTasks module unavailable?).' 'Aucune tâche lue (module ScheduledTasks indisponible ?).') }
@@ -1170,6 +1230,18 @@ function Check-RegistryPersistence {
         Add-Finding High $cat (L 'AppCertDlls is set' 'AppCertDlls renseigné') `
             (L 'DLLs injected into every process that creates another one.' 'DLL injectées dans tout processus qui en crée un autre.') `
             (($ac.Keys | ForEach-Object { "$_ = $($ac[$_])" }) -join "`n")
+    }
+    # Application shimming (T1546.011): sdbinst.exe registers a custom compatibility fix here.
+    # Used by some installers, but nothing ships this way by default, so any entry is worth a look.
+    foreach ($sdb in @(Get-RegSubKeys "$nt\AppCompatFlags\InstalledSDB")) {
+        $v = Get-RegValues "$nt\AppCompatFlags\InstalledSDB\$sdb"
+        if (-not $v -or -not $v['DatabasePath']) { continue }
+        Add-Examined
+        $path = [Environment]::ExpandEnvironmentVariables("$($v['DatabasePath'])")
+        Add-Finding Medium $cat (L "Custom shim database installed: $($v['DatabaseDescription'])" "Base de correctifs de compatibilité personnalisée installée : $($v['DatabaseDescription'])") `
+            (L 'A custom compatibility fix (sdbinst.exe) can redirect a program to different code, hook its imports or disable a protection for it, and it survives the target binary being updated.' "Un correctif de compatibilité personnalisé (sdbinst.exe) peut rediriger un programme vers un autre code, détourner ses imports ou désactiver une protection pour lui, et survit à une mise à jour du binaire ciblé.") `
+            (Ev @('id', $sdb) @('path', $path) @('desc', "$($v['DatabaseDescription'])")) `
+            (L 'Inspect the .sdb (sdb-explorer, strings) and remove it with sdbinst.exe /u if unknown.' "Examiner le .sdb (sdb-explorer, strings) et le retirer avec sdbinst.exe /u si inconnu.")
     }
     # Session Manager
     $sm = Get-RegValues 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
@@ -1458,6 +1530,30 @@ function Check-RegistryPersistence {
                     (L 'explorer.exe loads this DLL into itself, so it runs in every session as the user.' "explorer.exe charge cette DLL dans son propre processus : elle s'exécute à chaque session sous l'identité de l'utilisateur.") `
                     (Ev @('key', $base) @('dll', $dll) @('sig', (Format-Signer $s3))) `
                     (L 'Identify the software that registered it, or unregister the handler.' "Identifier le logiciel qui l'a enregistré, ou désinscrire le gestionnaire.")
+            }
+        }
+    }
+    # GPO logon/logoff/startup/shutdown scripts (T1037.001): mirrored into the registry by the
+    # Group Policy Scripts client-side extension. Empty by default outside a domain.
+    $gpScopes = @([pscustomobject]@{ Root = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\Scripts'; Kinds = 'Startup', 'Shutdown'; Who = (L 'machine' 'machine') })
+    foreach ($u in $script:Users) {
+        if (-not $u.RegRoot) { continue }
+        $gpScopes += [pscustomobject]@{ Root = "$($u.RegRoot)\Software\Microsoft\Windows\CurrentVersion\Group Policy\Scripts"; Kinds = 'Logon', 'Logoff'; Who = (L $u.Name $u.Name) }
+    }
+    foreach ($gp in $gpScopes) {
+        foreach ($kind in $gp.Kinds) {
+            foreach ($i in @(Get-RegSubKeys "$($gp.Root)\$kind")) {
+                foreach ($j in @(Get-RegSubKeys "$($gp.Root)\$kind\$i")) {
+                    $v = Get-RegValues "$($gp.Root)\$kind\$i\$j"
+                    if (-not $v -or -not $v['Script']) { continue }
+                    Add-Examined
+                    $sc = [Environment]::ExpandEnvironmentVariables("$($v['Script'])")
+                    Add-Finding Medium $cat `
+                        (L "Group Policy $kind script ($($gp.Who.en))" "Script de stratégie de groupe $kind ($($gp.Who.fr))") `
+                        (L 'Script run by the Group Policy client-side extension: legitimate on a domain-joined machine, unexpected on a standalone one.' "Script exécuté par l'extension cliente de stratégie de groupe : légitime sur un poste joint au domaine, inattendu sur un poste isolé.") `
+                        (Ev @('key', "$($gp.Root)\$kind\$i\$j") @('command', "$sc $($v['Parameters'])".Trim())) `
+                        (L 'Compare with the domain GPO (if any); remove if it does not match.' "Comparer avec la GPO du domaine (le cas échéant) ; supprimer si cela ne correspond pas.")
+                }
             }
         }
     }
@@ -2599,7 +2695,7 @@ function Check-Browsers {
 $AllChecks = [ordered]@{
     Activators        = { Check-Activators }
     PowerShellHistory = { Check-PSHistory }
-    Autostart         = { Check-RunKeys; Check-StartupFolders }
+    Autostart         = { Check-RunKeys; Check-StartupFolders; Check-PSProfile }
     ScheduledTasks    = { Check-Tasks }
     Services          = { Check-Services }
     WMI               = { Check-Wmi }

@@ -17,6 +17,7 @@ Clear-text passwords kept in memory (WDigest)
 Cloud-delivered protection disabled (MAPS)
 cmd.exe AutoRun defined (alice)
 Copy of a registry hive or credential store: sam.save
+Custom shim database installed: Compatibility Fix
 Debugger attached to sethc.exe
 DisableTaskMgr: Task Manager blocked for alice
 DNS server set by hand to an unknown address: <n>.0.<n>.9
@@ -26,6 +27,8 @@ Dummy KMS address: 10.0.0.10
 Event log cleared on <date>
 Fake MAS domain (typosquat that spread Cosmali Loader / XWorm) — history of alice
 File type handler hijacked (alice): ms-settings\shell\open\command
+Group Policy Logon script (alice)
+Group Policy Startup script (machine)
 Hidden task (security descriptor removed): \SysMon
 Inbound firewall rule for a program in a temporary folder: Windows Update Helper
 KMS activation with an abnormal duration (<n> days): Windows(R), Professional edition
@@ -36,6 +39,7 @@ Microsoft Activation Scripts (MAS) launched — history of alice
 Microsoft licensing domains redirected in the hosts file (1)
 Microsoft vulnerable driver blocklist disabled
 Name resolution redirected by policy (NRPT): Rule-1
+Non-Microsoft task runs as SYSTEM at boot/logon with highest privileges: \SysHelperSvc
 Non-standard crash debugger (AeDebug)
 Non-standard time provider: EvilTime
 Ohook: Office subscription check neutralised for alice
@@ -44,6 +48,7 @@ Ohook: sppcs.dll link inside the Office folder
 Other activator or KMS tampering — PowerShell log
 Outlook: home page set on the Inbox folder (alice)
 Outlook: unsafe client rules allowed (alice)
+PowerShell profile (alice, all hosts): Download executed straight in memory
 Print processor outside the spooler folder: EvilPP
 Process impersonating a system name: svchost.exe
 Process memory dump on disk: lsass.dmp

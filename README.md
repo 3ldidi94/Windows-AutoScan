@@ -160,11 +160,11 @@ examined, how long it took, and what could not be read.
 |---|---|
 | **Activators and licensing** | Ohook (`sppc.dll` / `sppcs.dll` in Office, `TimeOfLastHeartbeatFailure`), MAS / KMSpico / KMSAuto / KMS_VL_ALL tasks, services and folders, dummy KMS addresses, public pirate KMS servers, abnormal activation duration (KMS38, KMS4k/TSforge), licensing domains blocked in `hosts`, licensing-service hijack, antivirus exclusions for activators |
 | **PowerShell history** | Activator commands, **fake MAS domains** (typosquats that spread Cosmali Loader / XWorm), downloads piped straight into memory, antivirus switched off, traces wiped. Known official installers are downgraded to Info |
-| **Autostart** | Run / RunOnce / RunServices / RunServicesOnce (machine and every user), Startup folders, Active Setup, logon scripts, screen savers, and **shortcuts** on the desktop, Start menu and taskbar whose target is an interpreter, an activator or something in a temporary folder — including browser shortcuts carrying injected options (`--load-extension`, `--proxy-server`, …) |
-| **Scheduled tasks** | Suspicious actions, unsigned binaries, **hidden tasks** (security descriptor removed — "Tarrask" — or present in the registry yet invisible to the API), orphaned registry entries |
+| **Autostart** | Run / RunOnce / RunServices / RunServicesOnce (machine and every user), Startup folders, Active Setup, logon scripts, screen savers, **PowerShell profiles** (machine and per-user, every host variant) scanned for the same patterns as the command history, and **shortcuts** on the desktop, Start menu and taskbar whose target is an interpreter, an activator or something in a temporary folder — including browser shortcuts carrying injected options (`--load-extension`, `--proxy-server`, …) |
+| **Scheduled tasks** | Suspicious actions, unsigned binaries, **hidden tasks** (security descriptor removed — "Tarrask" — or present in the registry yet invisible to the API), orphaned registry entries, **non-Microsoft tasks combining a boot/logon trigger with SYSTEM rights and the highest run level** |
 | **Services** | Unsigned binaries, binaries in user-writable folders, the DLL behind each svchost-hosted service — flagged when it sits **outside the system folders** — and unquoted service paths with spaces |
 | **WMI** | Permanent subscriptions that run a command or a script on a system event |
-| **Registry (advanced persistence)** | Winlogon Shell/Userinit/Taskman, AppInit_DLLs, AppCertDlls, BootExecute, Image File Execution Options, SilentProcessExit, replaced accessibility tools (sticky-keys backdoor), LSA modules (authentication/notification/security packages, **LSASS driver extensions**), print monitors, **print processors**, netsh helpers, **Windows Time providers**, COM hijacking, "Office test", AeDebug, `cmd.exe` AutoRun, file-type and `ms-settings` handler hijacks, service recovery commands, **KnownDLLs** tampering, **shell extension handlers** loaded into explorer.exe |
+| **Registry (advanced persistence)** | Winlogon Shell/Userinit/Taskman, AppInit_DLLs, AppCertDlls, BootExecute, Image File Execution Options, SilentProcessExit, replaced accessibility tools (sticky-keys backdoor), LSA modules (authentication/notification/security packages, **LSASS driver extensions**), print monitors, **print processors**, netsh helpers, **Windows Time providers**, **custom shim databases** (application shimming, `sdbinst.exe`), **GPO logon/logoff/startup/shutdown scripts**, COM hijacking, "Office test", AeDebug, `cmd.exe` AutoRun, file-type and `ms-settings` handler hijacks, service recovery commands, **KnownDLLs** tampering, **shell extension handlers** loaded into explorer.exe |
 | **Office (macros and startup)** | All macros enabled, VBA object model access, risky trusted locations, files auto-loaded from the Word/Excel startup folders, **COM and VSTO add-ins** declared in the registry (`LoadBehavior`, manifests fetched over the network), **Outlook** unsafe client rules, folder home pages and macro project |
 | **Accounts** | Accounts hidden with a trailing `$`, hidden from the logon screen, enabled Guest, Administrators group membership |
 | **Credential theft traces** | Process memory dumps on disk, recognised by their `MDMP` header rather than their extension and raised to High when the name points at a credential process (lsass, SAM, ntds, procdump…), copies of the SAM / SECURITY / SYSTEM hives or `ntds.dit`, Kerberos ticket files, and hive-export or shadow-copy-deletion commands caught running |
@@ -221,7 +221,8 @@ Invoke-WinTriage.ps1          the scanner — single file, no dependency
 indicators.psd1               what it looks for: names, paths, patterns
 allowlist.psd1                findings you have accepted, with reason and expiry
 Merge-Reports.ps1             turns many JSON reports into one fleet dashboard
-TODO.md                       what is planned next, and why
+CHANGELOG.md                  what changed, release by release
+LICENSE                       PolyForm Noncommercial 1.0.0
 reports/                      generated reports (git-ignored)
 tests/Run-SelfTest.ps1        end-to-end self-test on a fake host
 tests/Mocks.ps1               the fake host it runs against
@@ -263,7 +264,6 @@ pwsh ./tests/Run-SelfTest.ps1 -UpdateExpected            # record newly added de
   their side traces are detectable — history, leftover tickets, antivirus detections.
 - The PowerShell history carries no timestamp, and a user can delete it.
 - Firefox extensions, mailbox contents and anything living only in memory are out of scope.
-  [`TODO.md`](TODO.md) lists what is planned next and why.
 - Signature checks rely on Windows: a system file whose catalogue entry is missing looks unsigned,
   which is why those cases are reported as Medium with the nuance spelled out.
 - The remediation script is a worksheet. Its commands are derived from the evidence, commented
@@ -278,3 +278,8 @@ pwsh ./tests/Run-SelfTest.ps1 -UpdateExpected            # record newly added de
 Reports contain account names, paths, and excerpts of command lines and PowerShell history. The
 `reports/` folder and the generated `*.fix.ps1` worksheets are kept out of the repository by
 `.gitignore` - do not publish them as is.
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](LICENSE): free to use, modify and share for any
+noncommercial purpose. Contact the author before using it commercially.
