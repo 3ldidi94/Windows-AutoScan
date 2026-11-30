@@ -19,6 +19,7 @@
   <img alt="No dependency" src="https://img.shields.io/badge/dependencies-none-2ea043">
   <img alt="Report in English and French" src="https://img.shields.io/badge/report-EN%20%7C%20FR-8957e5">
   <img alt="20 checks" src="https://img.shields.io/badge/checks-20-555">
+  <a href="LICENSE"><img alt="License: PolyForm Noncommercial 1.0.0" src="https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue"></a>
 </p>
 
 ---
